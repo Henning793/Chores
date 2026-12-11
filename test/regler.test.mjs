@@ -278,3 +278,57 @@ test('å angre fjerner kopien, og koblingen kan bare fjernes sammen med kopien',
   b.update(gRef(db, 'g1'), { fullfort: null, fullfortAv: null, nesteId: null });
   await assertSucceeds(b.commit());
 });
+
+// --- Sparemål ---------------------------------------------------------------
+
+const malRef = (db, barnId = 'b1') => doc(db, 'familier', F, 'sparemal', barnId);
+const mal = (over = {}) => ({
+  navn: 'Lego-brannbil', ikon: '🧱', malOre: 40000, spartOre: 0, antallNaadd: 0,
+  oppdatert: '2026-12-11T10:00:00Z', oppdatertAv: 'pappa', ...over,
+});
+
+function endreSparing(uid, spartOre, endring = {}) {
+  const db = som(uid);
+  const b = writeBatch(db);
+  b.update(malRef(db), { spartOre, oppdatert: '2026-12-11T11:00:00Z', oppdatertAv: uid });
+  b.set(doc(db, 'familier', F, 'sparemal', 'b1', 'endringer', 'e1'), {
+    type: 'pluss', belopOre: 4500, etterOre: spartOre, notat: null, av: uid, tid: '2026-12-11T11:00:00Z', ...endring,
+  });
+  return b.commit();
+}
+
+test('voksne kan lage sparemål for et barn i familien', async () => {
+  await opprettFamilie();
+  await setDoc(doc(som('pappa'), 'familier', F, 'barn', 'b1'), { navn: 'Emma' });
+  await assertSucceeds(setDoc(malRef(som('pappa')), mal()));
+  await assertFails(setDoc(malRef(som('pappa'), 'finnesIkke'), mal()));
+  await assertFails(setDoc(malRef(som('fremmed')), mal({ oppdatertAv: 'fremmed' })));
+  await assertFails(getDoc(malRef(som('fremmed'))));
+});
+
+test('sparemål må ha gyldige felt', async () => {
+  await opprettFamilie();
+  await setDoc(doc(som('pappa'), 'familier', F, 'barn', 'b1'), { navn: 'Emma' });
+  const db = som('pappa');
+  await assertFails(setDoc(malRef(db), mal({ navn: ' ' })));
+  await assertFails(setDoc(malRef(db), mal({ malOre: 0 })));
+  await assertFails(setDoc(malRef(db), mal({ spartOre: -100 })));
+  await assertFails(setDoc(malRef(db), mal({ spartOre: 10.5 })));
+  await assertFails(setDoc(malRef(db), mal({ oppdatertAv: 'mamma' })));
+  await assertFails(setDoc(malRef(db), mal({ ekstra: true })));
+});
+
+test('endringer i sparingen må stemme med saldoen og kan ikke skrives om', async () => {
+  await opprettFamilie();
+  await setDoc(doc(som('pappa'), 'familier', F, 'barn', 'b1'), { navn: 'Emma' });
+  await setDoc(malRef(som('pappa')), mal());
+  await assertFails(endreSparing('pappa', 4500, { etterOre: 9000 }));
+  await assertFails(endreSparing('pappa', 4500, { type: 'gave' }));
+  await assertFails(endreSparing('pappa', 4500, { av: 'mamma' }));
+  await assertSucceeds(endreSparing('pappa', 4500));
+  const e = doc(som('pappa'), 'familier', F, 'sparemal', 'b1', 'endringer', 'e1');
+  await assertSucceeds(getDoc(e));
+  await assertFails(updateDoc(e, { belopOre: 1 }));
+  await assertFails(deleteDoc(e));
+  await assertFails(getDoc(doc(som('fremmed'), 'familier', F, 'sparemal', 'b1', 'endringer', 'e1')));
+});
