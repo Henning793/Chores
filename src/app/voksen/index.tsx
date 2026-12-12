@@ -9,13 +9,14 @@ import { ukeStart } from '@/lib/uke';
 import { Barneoppgaver } from '@/skjermer/Barneoppgaver';
 import { FullfortOppgave } from '@/skjermer/FullfortOppgave';
 import { Godkjenn } from '@/skjermer/Godkjenn';
+import { Sparing } from '@/skjermer/Sparing';
 import { Ukeoppgjor } from '@/skjermer/Ukeoppgjor';
 import { Avatar, Bryter, Laster } from '@/ui/komponenter';
 import { avstand, useFarger } from '@/ui/tema';
 
-type Fane = 'godkjenn' | 'oppgaver' | 'uker';
+type Fane = 'godkjenn' | 'oppgaver' | 'uker' | 'sparing';
 
-/** «Barna»: alt som handler om barna. Barna øverst, så Godkjenn · Oppgaver · Uker. */
+/** «Barna»: alt som handler om barna. Barna øverst, så Godkjenn · Oppgaver · Uker · Sparing. */
 export default function Barna() {
   const f = useFarger();
   const barn = useBarn();
@@ -60,6 +61,7 @@ export default function Barna() {
             { verdi: 'godkjenn', tekst: 'Godkjenn', antall: venter },
             { verdi: 'oppgaver', tekst: 'Oppgaver' },
             { verdi: 'uker', tekst: 'Uker' },
+            { verdi: 'sparing', tekst: 'Sparing' },
           ]}
         />
       </View>
@@ -67,6 +69,7 @@ export default function Barna() {
         {fane === 'godkjenn' ? <Godkjenn onFullfort={() => setFullfort({})} /> : null}
         {fane === 'oppgaver' ? <Barneoppgaver /> : null}
         {fane === 'uker' ? <Ukeoppgjor /> : null}
+        {fane === 'sparing' ? <Sparing /> : null}
       </View>
       {fullfort ? <FullfortOppgave barnId={fullfort.barnId} onLukk={() => setFullfort(null)} /> : null}
     </View>

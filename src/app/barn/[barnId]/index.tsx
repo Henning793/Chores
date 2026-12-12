@@ -4,14 +4,18 @@ import { KeyboardAvoidingView, Modal, Platform, Pressable, StyleSheet, Text, Vie
 import Animated, { useAnimatedStyle, useReducedMotion, useSharedValue, withSequence, withSpring, withTiming } from 'react-native-reanimated';
 
 import { useOppgaver } from '@/data/familie';
-import type { Oppgave, Utforelse } from '@/data/typer';
+import type { Oppgave, Sparemal, Utforelse } from '@/data/typer';
 import { useUtforelseHandlinger, useUtforelser } from '@/data/utforelser';
 import { STANDARD_IKON } from '@/lib/ikoner';
 import { nedtelling, pauseIgjen, pauseMin, useNaa } from '@/lib/pause';
 import { kr } from '@/lib/penger';
 import { dunk, pling } from '@/lib/lyd';
-import { antallStjerner, dagerPaRad } from '@/lib/stjerner';
-import { dagFor, naarTekst, ukeStart, ukenummer } from '@/lib/uke';
+import { antallStjerner } from '@/lib/stjerner';
+import { merkeNokkel, STJERNER_PER_UKE, type Merke } from '@/lib/merker';
+import { dagFor, naarTekst, ukeStart, ukedag, ukenummer } from '@/lib/uke';
+import { useFremgang, useMalFeiring, useNyeMerker } from '@/data/fremgang';
+import { Krukke } from '@/ui/krukke';
+import { Dagsprikker, Flamme, MerkeMerke, Utmerkelse } from '@/ui/merke';
 import { Chip, Chips, Felt, Knapp, Laster, Mynt, Pille, Rad, Seksjon, Skjerm, T, Tom } from '@/ui/komponenter';
 import { Feiring, FEIRING_VARIGHET, type FeiringStart } from '@/ui/feiring';
 import { Stjernehylle, type ViewRef } from '@/ui/stjernehylle';
@@ -32,6 +36,10 @@ export default function BarnHjem() {
   const mine = utforelser.data.filter((u) => u.barnId === barnId);
   // Oppdateres hvert sekund, så nedtellingen går og oppgaven låses opp av seg selv.
   const naa = useNaa(true);
+  const fremgang = useFremgang(barnId);
+  const nyeMerker = useNyeMerker(barnId, fremgang.merker, fremgang.klar);
+  const malFeiring = useMalFeiring(barnId, fremgang.sparemal);
+  const [merkeskap, setMerkeskap] = useState(false);
 
   if (oppgaver.isPending) return <Laster />;
 
@@ -41,7 +49,6 @@ export default function BarnHjem() {
   const venterOre = denneUka.filter((u) => u.status === 'venter').reduce((s, u) => s + u.belopOre, 0);
   // Stjerner som er på vei opp til hylla, vises først når de lander.
   const stjerner = Math.max(0, antallStjerner(mine, barnId, uke) - feiringer.length);
-  const pa_rad = dagerPaRad(mine);
   const iDag = dagFor();
   // Dagens avkrysninger, pluss eldre som venter eller er avvist uten nytt forsøk.
   const provdIgjen = new Set(mine.map((u) => u.nyttForsokAv).filter(Boolean));
@@ -81,7 +88,7 @@ export default function BarnHjem() {
       <Skjerm>
         <View style={[styles.hero, { backgroundColor: f.merke }]}>
           <Text style={[styles.heroLiten, { color: f.paMerke }]}>
-            Uke {ukenummer(uke)} · tjent så langt{pa_rad > 1 ? ` · 🔥 ${pa_rad} dager på rad` : ''}
+            Uke {ukenummer(uke)} · tjent så langt
           </Text>
           <View style={styles.pottRad}>
             <Pott ore={tjent} farge={f.paMerke} />
@@ -92,7 +99,23 @@ export default function BarnHjem() {
             ) : null}
           </View>
           <Stjernehylle antall={stjerner} ledigRef={ledigRef} />
+          <View style={styles.streakRad}>
+            {fremgang.streak > 0 ? <Flamme uker={fremgang.streak} farge={f.paMerke} /> : null}
+            <Dagsprikker dager={fremgang.dagerDenneUka} idag={ukedag()} />
+          </View>
         </View>
+
+        {fremgang.stjernerDenneUka < STJERNER_PER_UKE ? (
+          <View style={[styles.hint, { backgroundColor: f.flate, borderColor: f.linje }]}>
+            <Text style={{ fontSize: 22 }}>{fremgang.streak > 0 ? '🔥' : '⭐'}</Text>
+            <T fet v="liten" stil={{ flex: 1 }}>
+              {fremgang.stjernerDenneUka} av {STJERNER_PER_UKE} stjerner.{' '}
+              {fremgang.streak > 0 ? 'Fyll opp, så holder flammen!' : 'Fyll opp, så tennes flammen!'}
+            </T>
+          </View>
+        ) : null}
+
+        {fremgang.sparemal ? <SpareKort mal={fremgang.sparemal} /> : null}
 
         <Seksjon>Hva har du gjort?</Seksjon>
         {oppgaver.data?.length ? (
@@ -112,6 +135,8 @@ export default function BarnHjem() {
         ) : (
           <Tom ikon="📝" tittel="Ingen oppgaver ennå" tekst="Be en voksen legge inn oppgaver." />
         )}
+
+        <MerkeRad merker={fremgang.merker} onAlle={() => setMerkeskap(true)} />
 
         {liste.length > 0 ? <Seksjon>I dag</Seksjon> : null}
         {liste.map((u) => (
@@ -137,6 +162,31 @@ export default function BarnHjem() {
         <Feiring key={s.id} start={s} />
       ))}
 
+      <Merkeskap synlig={merkeskap} merker={fremgang.merker} onLukk={() => setMerkeskap(false)} />
+
+      {/* Én feiring om gangen, og aldri mens stjerna fortsatt flyr. */}
+      {feiringer.length === 0 && !valgt ? (
+        malFeiring.vis && fremgang.sparemal ? (
+          <Utmerkelse
+            key="sparemal"
+            synlig
+            innhold={<Text style={{ fontSize: 72 }}>{fremgang.sparemal.ikon}</Text>}
+            tittel="Du klarte det!"
+            tekst={`Nå har du spart nok til ${fremgang.sparemal.navn}`}
+            onLukk={malFeiring.ferdig}
+          />
+        ) : nyeMerker.nytt ? (
+          <Utmerkelse
+            key={merkeNokkel(nyeMerker.nytt)}
+            synlig
+            innhold={<MerkeMerke merke={nyeMerker.nytt} storrelse={96} utenNavn />}
+            tittel="Nytt merke!"
+            tekst={nyeMerker.nytt.visTall ? `${nyeMerker.nytt.navn} · ${nyeMerker.nytt.nivaa}` : nyeMerker.nytt.navn}
+            onLukk={() => nyeMerker.nytt && nyeMerker.markerSett(nyeMerker.nytt)}
+          />
+        ) : null
+      ) : null}
+
       <KryssAvArk
         valgt={valgt}
         onLukk={() => setValgt(null)}
@@ -150,6 +200,80 @@ export default function BarnHjem() {
         }}
       />
     </View>
+  );
+}
+
+/** Sparekrukka med målet barnet sparer til. */
+function SpareKort({ mal }: { mal: Sparemal }) {
+  const f = useFarger();
+  const andel = Math.min(1, mal.spartOre / mal.malOre);
+  const naadd = mal.spartOre >= mal.malOre;
+  return (
+    <View
+      style={[styles.spare, { backgroundColor: f.flate, borderColor: naadd ? f.ok : f.linje }]}
+      accessible
+      accessibilityLabel={`Sparemål: ${mal.navn}. Spart ${kr(mal.spartOre)} av ${kr(mal.malOre)}.`}>
+      <Krukke andel={andel} glass={f.merkeMyk} kant={f.linje} />
+      <View style={{ flex: 1, gap: 4 }}>
+        <Text style={{ fontSize: 34 }}>{mal.ikon}</Text>
+        <T fet>{mal.navn}</T>
+        <View style={[styles.spareSpor, { backgroundColor: f.merkeMyk }]}>
+          <View style={[styles.spareFyll, { backgroundColor: f.mynt, width: `${Math.round(andel * 100)}%` }]} />
+        </View>
+        <T fet v="liten">
+          {kr(mal.spartOre)}{' '}
+          <Text style={{ color: f.dempet }}>{naadd ? '· målet er nådd! 🎉' : `av ${kr(mal.malOre)}`}</Text>
+        </T>
+      </View>
+    </View>
+  );
+}
+
+/** De første merkene barnet har, og en knapp til hele merkeskapet. */
+function MerkeRad({ merker, onAlle }: { merker: Merke[]; onAlle: () => void }) {
+  const f = useFarger();
+  const mine = merker.filter((m) => m.nivaa != null);
+  const vis = (mine.length ? mine : merker).slice(0, 4);
+  return (
+    <>
+      <Seksjon>Merkene mine</Seksjon>
+      <Pressable
+        onPress={onAlle}
+        accessibilityRole="button"
+        accessibilityLabel={`${mine.length} merker. Åpne merkeskapet.`}
+        style={({ pressed }) => [styles.merkeRad, { backgroundColor: f.flate, borderColor: f.linje, opacity: pressed ? 0.7 : 1 }]}>
+        {vis.map((m) => (
+          <MerkeMerke key={m.id} merke={m} storrelse={48} />
+        ))}
+        <Text style={{ color: f.merke, fontWeight: '800', fontSize: 22, marginLeft: 'auto' }}>›</Text>
+      </Pressable>
+    </>
+  );
+}
+
+function Merkeskap({ synlig, merker, onLukk }: { synlig: boolean; merker: Merke[]; onLukk: () => void }) {
+  const f = useFarger();
+  return (
+    <Modal visible={synlig} animationType="slide" onRequestClose={onLukk}>
+      <Skjerm utenTopp={false} stil={{ backgroundColor: f.barnRom, flexGrow: 1 }}>
+        <View style={{ flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }}>
+          <T v="visning">🎖️ Merkeskapet</T>
+          <Knapp tittel="Lukk" variant="myk" liten onPress={onLukk} />
+        </View>
+        <View style={styles.skap}>
+          {merker.map((m) => (
+            <View key={m.id} style={{ width: '33.3%', alignItems: 'center', paddingVertical: avstand.s }}>
+              <MerkeMerke merke={m} storrelse={64} />
+              {m.neste != null && m.visTall ? (
+                <T dempet v="liten" sentrert>
+                  Neste: {m.neste}
+                </T>
+              ) : null}
+            </View>
+          ))}
+        </View>
+      </Skjerm>
+    </Modal>
   );
 }
 
@@ -316,6 +440,13 @@ function KryssAvArk({
 
 const styles = StyleSheet.create({
   rot: { flex: 1 },
+  streakRad: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: avstand.s, marginTop: 2 },
+  hint: { flexDirection: 'row', alignItems: 'center', gap: avstand.s, borderWidth: 1.5, borderRadius: radius.m, padding: avstand.m },
+  spare: { flexDirection: 'row', alignItems: 'center', gap: avstand.m, borderWidth: 1.5, borderRadius: radius.l, padding: avstand.m },
+  spareSpor: { height: 10, borderRadius: 5, overflow: 'hidden' },
+  spareFyll: { height: 10, borderRadius: 5 },
+  merkeRad: { flexDirection: 'row', alignItems: 'center', gap: avstand.xs, borderWidth: 1.5, borderRadius: radius.l, padding: avstand.m },
+  skap: { flexDirection: 'row', flexWrap: 'wrap' },
   pottRad: { flexDirection: 'row', alignItems: 'center', flexWrap: 'wrap', gap: avstand.s },
   venter: { borderRadius: 999, paddingHorizontal: 10, paddingVertical: 3, backgroundColor: 'rgba(255,255,255,0.2)' },
   venterTekst: { fontWeight: '800', fontSize: 14, fontVariant: ['tabular-nums'] },

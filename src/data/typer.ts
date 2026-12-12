@@ -65,6 +65,40 @@ export type Ukesum = {
   utbetaltOre: number | null;
   utbetalt: string | null;
   utbetaltAv: string | null;
+  /** Alle avkrysninger i uka (stjerner), også de som venter eller ble avvist. Mangler i uker før sparemål/merker. */
+  antallKryss?: number;
+  /** Antall avkrysninger per oppgave-ID. */
+  perOppgave?: Record<string, number>;
+  /** Avkrysninger før klokka 08. */
+  morgen?: number;
+  /** Ukedager (0 = mandag) med minst én avkrysning. */
+  dager?: number[];
+};
+
+/** Sparemål per barn. Dokument: familier/{id}/sparemal/{barnId}. Pengene gis kontant, så saldoen styres av de voksne. */
+export type Sparemal = {
+  id: string; // = barnId
+  navn: string;
+  ikon: string;
+  malOre: number;
+  spartOre: number;
+  /** Hvor mange mål barnet har nådd og kjøpt. */
+  antallNaadd: number;
+  oppdatert: string;
+  oppdatertAv: string;
+};
+
+export type SpareEndringType = 'pluss' | 'minus' | 'sett' | 'kjopt';
+
+/** Historikk: familier/{id}/sparemal/{barnId}/endringer/{id}. Skrives aldri om. */
+export type SpareEndring = {
+  id: string;
+  type: SpareEndringType;
+  belopOre: number;
+  etterOre: number;
+  notat: string | null;
+  av: string;
+  tid: string;
 };
 
 export type Gjentakelse = 'dag' | 'uke' | 'maned' | 'ar';

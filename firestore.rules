@@ -123,6 +123,40 @@ service cloud.firestore {
           );
       }
 
+      // Sparemål per barn (dokument-ID = barnId). Pengene gis kontant, så saldoen styres for hånd
+      // av de voksne. Hver endring får en historikkrad som ikke kan endres eller slettes.
+      match /sparemal/{barnId} {
+        function gyldigMal(d) {
+          return d.keys().hasOnly(['navn', 'ikon', 'malOre', 'spartOre', 'antallNaadd', 'oppdatert', 'oppdatertAv'])
+            && d.keys().hasAll(['navn', 'ikon', 'malOre', 'spartOre', 'antallNaadd', 'oppdatert', 'oppdatertAv'])
+            && d.navn is string && d.navn.trim().size() > 0 && d.navn.size() <= 60
+            && d.ikon is string && d.ikon.size() <= 16
+            && d.malOre is int && d.malOre > 0 && d.malOre <= 10000000
+            && d.spartOre is int && d.spartOre >= 0 && d.spartOre <= 100000000
+            && d.antallNaadd is int && d.antallNaadd >= 0
+            && d.oppdatert is string
+            && d.oppdatertAv == request.auth.uid;
+        }
+        allow read, delete: if medlem(familieId);
+        allow create, update: if medlem(familieId)
+          && exists(/databases/$(database)/documents/familier/$(familieId)/barn/$(barnId))
+          && gyldigMal(request.resource.data);
+
+        match /endringer/{id} {
+          allow read: if medlem(familieId);
+          allow create: if medlem(familieId)
+            && request.resource.data.keys().hasOnly(['type', 'belopOre', 'etterOre', 'notat', 'av', 'tid'])
+            && request.resource.data.type in ['pluss', 'minus', 'sett', 'kjopt']
+            && request.resource.data.belopOre is int && request.resource.data.belopOre >= 0
+            && request.resource.data.etterOre is int && request.resource.data.etterOre >= 0
+            // Historikken må stemme med saldoen som lagres i samme skriving.
+            && request.resource.data.etterOre == getAfter(/databases/$(database)/documents/familier/$(familieId)/sparemal/$(barnId)).data.spartOre
+            && (request.resource.data.notat == null || (request.resource.data.notat is string && request.resource.data.notat.size() <= 200))
+            && request.resource.data.av == request.auth.uid
+            && request.resource.data.tid is string;
+        }
+      }
+
       // Avkrysninger. Når et barn krysser av (status «venter»), må pausen for oppgaven
       // oppdateres i samme skriving, og den godtas bare når forrige pause er over.
       match /utforelser/{id} {

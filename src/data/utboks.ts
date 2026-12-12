@@ -5,12 +5,12 @@
 
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import NetInfo from '@react-native-community/netinfo';
-import { doc, increment, runTransaction, serverTimestamp } from 'firebase/firestore';
+import { arrayUnion, doc, increment, runTransaction, serverTimestamp } from 'firebase/firestore';
 import { useSyncExternalStore } from 'react';
 import { AppState } from 'react-native';
 
 import { db, erNettverksfeil } from '@/lib/firebase';
-import { ukeStart } from '@/lib/uke';
+import { erMorgen, ukeStart, ukedag } from '@/lib/uke';
 
 export type NyUtforelse = {
   id: string;
@@ -78,6 +78,20 @@ const ukeRef = (familieId: string, barnId: string, uke: string) => doc(db, 'fami
 const sperreRef = (familieId: string, barnId: string, oppgaveId: string) =>
   doc(db, 'familier', familieId, 'sperrer', `${barnId}_${oppgaveId}`);
 
+/** Teller for merker og ukestreak, lagret i ukesummen så historikken ikke må leses på nytt. */
+function kryssTeller(rad: NyUtforelse, retning: 1 | -1) {
+  const t = new Date(rad.utfort);
+  const felt: Record<string, unknown> = {
+    barnId: rad.barnId,
+    ukeStart: ukeStart(t),
+    antallKryss: increment(retning),
+    perOppgave: { [rad.oppgaveId]: increment(retning) },
+  };
+  if (erMorgen(t)) felt.morgen = increment(retning);
+  if (retning === 1) felt.dager = arrayUnion(ukedag(t));
+  return felt;
+}
+
 /** Utfører én jobb. Gir true hvis noe faktisk ble endret. */
 async function utfor(j: Jobb): Promise<boolean> {
   const f = j.familieId;
@@ -101,6 +115,7 @@ async function utfor(j: Jobb): Promise<boolean> {
           utforelseId: j.rad.id,
           sist: serverTimestamp(),
         });
+        tx.set(ukeRef(f, j.rad.barnId, ukeStart(new Date(j.rad.utfort))), kryssTeller(j.rad, 1), { merge: true });
         return true;
       });
 
@@ -120,7 +135,7 @@ async function utfor(j: Jobb): Promise<boolean> {
         });
         tx.set(
           ukeRef(f, j.rad.barnId, uke),
-          { barnId: j.rad.barnId, ukeStart: uke, tjentOre: increment(j.rad.belopOre), antallGodkjent: increment(1) },
+          { ...kryssTeller(j.rad, 1), tjentOre: increment(j.rad.belopOre), antallGodkjent: increment(1) },
           { merge: true },
         );
         return true;
@@ -158,6 +173,7 @@ async function utfor(j: Jobb): Promise<boolean> {
         const sperre = sperreRef(f, u.barnId, u.oppgaveId);
         const s = await tx.get(sperre);
         tx.delete(ref);
+        tx.set(ukeRef(f, u.barnId, u.ukeStart), kryssTeller(u as NyUtforelse, -1), { merge: true });
         if (s.exists() && s.data().utforelseId === j.utforelseId) tx.delete(sperre);
         return true;
       });

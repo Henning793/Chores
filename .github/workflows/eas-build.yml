@@ -1,5 +1,8 @@
 # Bygger appen med EAS. Startes manuelt: Actions → «Bygg app» → Run workflow.
 # Krever repo-secret EXPO_TOKEN (expo.dev → Account settings → Access tokens).
+# Android-APK-en legges også på GitHub, så nedlastingslenken ikke utløper (Expo sletter
+# filene etter noen uker). Fast lenke til nyeste versjon:
+# https://github.com/Henning793/chores/releases/download/android-siste/Optera.apk
 name: Bygg app
 
 on:
@@ -16,9 +19,13 @@ on:
         options: [preview, development, production]
         default: preview
 
+permissions:
+  contents: write
+
 jobs:
   bygg:
     runs-on: ubuntu-latest
+    timeout-minutes: 120
     steps:
       - uses: actions/checkout@v4
 
@@ -37,5 +44,32 @@ jobs:
       - name: Koble til Expo-prosjektet
         run: eas init --non-interactive --force
 
+      # Android-APK (preview/development): vent på bygget og legg filen på GitHub.
+      # iOS og production (AAB til Play) startes bare, som før.
       - name: Bygg
-        run: eas build --platform ${{ inputs.plattform }} --profile ${{ inputs.profil }} --non-interactive --no-wait
+        id: bygg
+        env:
+          LAG_APK: ${{ inputs.plattform != 'ios' && inputs.profil != 'production' }}
+        run: |
+          if [ "$LAG_APK" = "true" ]; then
+            eas build --platform ${{ inputs.plattform }} --profile ${{ inputs.profil }} --non-interactive --wait --json > bygg.json
+            url=$(jq -r '[.[] | select(.platform == "ANDROID")][0].artifacts.buildUrl // empty' bygg.json)
+            if [ -z "$url" ]; then echo "Fant ingen APK i byggresultatet"; cat bygg.json; exit 1; fi
+            echo "apk=$url" >> "$GITHUB_OUTPUT"
+          else
+            eas build --platform ${{ inputs.plattform }} --profile ${{ inputs.profil }} --non-interactive --no-wait
+          fi
+
+      - name: Legg APK-en på GitHub
+        if: steps.bygg.outputs.apk != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          APK_URL: ${{ steps.bygg.outputs.apk }}
+        run: |
+          curl -fsSL "$APK_URL" -o Optera.apk
+          dato=$(TZ=Europe/Oslo date +'%-d.%-m.%Y %H:%M')
+          notat="Nyeste Android-versjon av Optera, bygget $dato fra ${GITHUB_SHA::7} (${{ inputs.profil }}). Last ned Optera.apk på telefonen og åpne filen for å installere."
+          # Én fast utgivelse som byttes ut hver gang, så lenken alltid peker på nyeste APK.
+          gh release delete android-siste --cleanup-tag --yes 2>/dev/null || true
+          gh release create android-siste Optera.apk --target "$GITHUB_SHA" --title "Optera for Android ($dato)" --notes "$notat" --latest
+          echo "Last ned: https://github.com/${GITHUB_REPOSITORY}/releases/download/android-siste/Optera.apk" >> "$GITHUB_STEP_SUMMARY"

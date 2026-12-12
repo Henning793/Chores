@@ -64,3 +64,15 @@ export function naarTekst(tidspunkt: string, na: Date = new Date()): string {
   const dato = new Intl.DateTimeFormat('nb-NO', { timeZone: TZ, weekday: 'short', day: 'numeric', month: 'short' }).format(t);
   return `${dato} ${klokke}`;
 }
+
+/** Ukedag i norsk tid, 0 = mandag. */
+export function ukedag(t: Date = new Date()): number {
+  const dag = new Date(`${dagFor(t)}T00:00:00Z`);
+  return (dag.getUTCDay() + 6) % 7;
+}
+
+/** Før klokka 08 norsk tid. */
+export function erMorgen(t: Date): boolean {
+  const time = Number(new Intl.DateTimeFormat('en-GB', { timeZone: TZ, hour: '2-digit', hourCycle: 'h23' }).format(t));
+  return time < 8;
+}
